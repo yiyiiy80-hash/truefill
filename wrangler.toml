@@ -1,0 +1,7 @@
+# Cloudflare Pages — TrueFill
+# Deploy: Direct Upload of truefill-deploy.zip (no build command)
+# Optional secret: COINGECKO_API_KEY (+ COINGECKO_PLAN=demo|pro).
+# Without it, the worker uses GeckoTerminal public API (CoinGecko onchain).
+name = "truefill-long-tail"
+compatibility_date = "2026-12-01"
+pages_build_output_dir = "."

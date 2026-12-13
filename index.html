@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TrueFill — the real fill price before you swap on Solana</title>
+<meta name="description" content="Pre-swap execution terminal for Solana long-tail pools: entry slippage, exit slippage, round-trip cost, breakeven move and pool comparison from live CoinGecko onchain data.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b1220'/%3E%3Cpath d='M6 22 L13 22 L18 10 L26 10' stroke='%2322d3ee' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <div>
+      <div class="brand-name">TRUEFILL<span class="brand-dim"> / DESK</span></div>
+      <div class="brand-sub">Pre-swap execution terminal · Solana long tail</div>
+    </div>
+  </div>
+  <div class="topbar-right">
+    <div class="stat-chip"><span class="chip-label">SOURCE</span><span id="sourceChip" class="chip-value">connecting…</span></div>
+    <div class="stat-chip"><span class="chip-label">NETWORK</span><span class="chip-value">Solana mainnet</span></div>
+    <div class="stat-chip clock"><span class="chip-label">UTC</span><span id="clock" class="chip-value mono">--:--:--</span></div>
+  </div>
+</header>
+
+<div class="ticker" aria-hidden="true"><div id="tickerTrack" class="ticker-track"></div></div>
+
+<main class="layout">
+  <!-- LEFT: market board -->
+  <aside class="panel board">
+    <div class="panel-head">
+      <h2>Market board</h2>
+      <div class="tabs" role="tablist">
+        <button id="tabTrending" class="tab active" type="button">Trending</button>
+        <button id="tabNew" class="tab" type="button">New pools</button>
+      </div>
+    </div>
+    <form id="searchForm" class="search">
+      <input id="searchInput" type="text" autocomplete="off" spellcheck="false"
+        placeholder="Search token, or paste token / pool address">
+      <button type="submit">Check</button>
+    </form>
+    <div id="boardStatus" class="board-status">Loading live pools…</div>
+    <div class="board-cols mono"><span>POOL</span><span>RESERVE</span><span>VOL 24H</span><span>RT @ $1K</span></div>
+    <ol id="poolList" class="pool-list"></ol>
+    <p class="board-foot">RT @ $1K = estimated round-trip cost of a $1,000 trade.
+      Click any pool to run it through the desk.</p>
+  </aside>
+
+  <!-- CENTER: analysis -->
+  <section class="center">
+    <div class="panel hero">
+      <div class="hero-top">
+        <div>
+          <div class="eyebrow">THE CHART SHOWS A PRICE. THE POOL DECIDES YOUR FILL.</div>
+          <h1 id="poolTitle">Pick a pool. See what a trade really costs.</h1>
+          <div id="poolMeta" class="pool-meta mono">Live demo loads automatically — no wallet, no signup.</div>
+        </div>
+        <div id="verdictBox" class="verdict">
+          <div class="verdict-score mono" id="verdictScore">—</div>
+          <div>
+            <div class="verdict-grade" id="verdictGrade">WAITING FOR DATA</div>
+            <div class="verdict-sub">execution score / 100</div>
+          </div>
+        </div>
+      </div>
+      <div class="kpi-row">
+        <div class="kpi"><span class="kpi-label">SPOT PRICE</span><span class="kpi-value mono" id="kpiPrice">—</span><span class="kpi-delta mono" id="kpiDelta"></span></div>
+        <div class="kpi"><span class="kpi-label">RESERVE</span><span class="kpi-value mono" id="kpiReserve">—</span><span class="kpi-note">both sides, USD</span></div>
+        <div class="kpi"><span class="kpi-label">VOLUME 24H</span><span class="kpi-value mono" id="kpiVolume">—</span><span class="kpi-note" id="kpiVolRatio"></span></div>
+        <div class="kpi"><span class="kpi-label">POOL AGE</span><span class="kpi-value mono" id="kpiAge">—</span><span class="kpi-note" id="kpiDex"></span></div>
+        <div class="kpi"><span class="kpi-label">TRADES 24H</span><span class="kpi-value mono" id="kpiTrades">—</span><span class="kpi-note" id="kpiFlow"></span></div>
+      </div>
+    </div>
+
+    <div class="panel chart-panel">
+      <div class="panel-head">
+        <h2>Price impact curve</h2>
+        <span class="panel-note">round-trip cost % vs trade size · log scale</span>
+      </div>
+      <div id="impactChart" class="chart"></div>
+      <div class="chart-legend mono">
+        <span><i class="swatch sw-cost"></i>round-trip cost</span>
+        <span><i class="swatch sw-size"></i>your size</span>
+        <span class="legend-note">Above the curve, the pool — not the market — is your counterparty.</span>
+      </div>
+    </div>
+
+    <div class="panel chart-panel">
+      <div class="panel-head">
+        <h2>Pool price · hourly</h2>
+        <span class="panel-note" id="ohlcvNote">CoinGecko OHLCV</span>
+      </div>
+      <div id="ohlcvChart" class="chart chart-sm"></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <h2>Same token, every pool</h2>
+        <span class="panel-note">ranked by round-trip cost at your size</span>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table mono" id="compareTable">
+          <thead><tr><th>POOL</th><th>DEX</th><th>RESERVE</th><th>VOL 24H</th><th>ENTRY</th><th>EXIT</th><th>ROUND TRIP</th><th></th></tr></thead>
+          <tbody><tr><td colspan="8" class="empty-cell">Loading pools for this token…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- RIGHT: order ticket -->
+  <aside class="panel ticket">
+    <div class="panel-head"><h2>Order ticket</h2><span class="panel-note">simulation only</span></div>
+    <label class="field-label" for="sizeRange">TRADE SIZE · USD</label>
+    <div class="size-row">
+      <span class="size-prefix">$</span>
+      <input id="sizeInput" class="mono" type="number" min="10" max="1000000" step="10" value="1000">
+    </div>
+    <input id="sizeRange" type="range" min="0" max="100" value="38" aria-label="Trade size">
+    <div class="size-presets">
+      <button type="button" data-size="100">$100</button>
+      <button type="button" data-size="500">$500</button>
+      <button type="button" data-size="1000">$1k</button>
+      <button type="button" data-size="5000">$5k</button>
+      <button type="button" data-size="25000">$25k</button>
+    </div>
+
+    <label class="field-label" for="feeSelect">POOL FEE PER LEG</label>
+    <select id="feeSelect">
+      <option value="0.05">0.05% · stable / tight CLMM</option>
+      <option value="0.25" selected>0.25% · standard AMM</option>
+      <option value="0.5">0.50% · wide CLMM</option>
+      <option value="1">1.00% · memecoin pools</option>
+      <option value="2">2.00% · launchpad pools</option>
+    </select>
+
+    <div class="ticket-lines mono" id="ticketLines"></div>
+
+    <div class="breakeven">
+      <span class="breakeven-label">TOKEN MUST RISE</span>
+      <span class="breakeven-value mono" id="breakevenValue">—</span>
+      <span class="breakeven-sub">just for you to break even</span>
+    </div>
+
+    <div class="maxsize">
+      <div class="maxsize-head">MAX SIZE BY COST BUDGET</div>
+      <div class="maxsize-row mono"><span>≤ 1% round trip</span><b id="max1">—</b></div>
+      <div class="maxsize-row mono"><span>≤ 3% round trip</span><b id="max3">—</b></div>
+      <div class="maxsize-row mono"><span>≤ 5% round trip</span><b id="max5">—</b></div>
+    </div>
+
+    <div class="reasons">
+      <div class="reasons-head">WHY THIS VERDICT</div>
+      <ul id="reasonList"></ul>
+    </div>
+    <button id="copyReport" class="copy-btn" type="button">Copy execution report</button>
+    <div id="copyStatus" class="copy-status" role="status"></div>
+  </aside>
+</main>
+
+<section class="panel method">
+  <div class="method-grid">
+    <div>
+      <h2>How the numbers are computed</h2>
+      <p>Each pool is modelled as a constant-product market (<span class="mono">x·y = k</span>) whose two
+      sides are worth <span class="mono">reserve / 2</span> at spot — the standard first-order model for
+      Raydium, Orca and PumpSwap-style pools. With quote reserve <span class="mono">q</span>:</p>
+      <ul class="formula mono">
+        <li>entry premium&nbsp;&nbsp;= size / q</li>
+        <li>exit discount&nbsp;&nbsp;&nbsp;= value / (q + value)</li>
+        <li>round trip&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;= buy, then sell it all back, fee per leg</li>
+      </ul>
+      <p><b>Worked example.</b> Reserve $20,000 (q = $10,000), trade $1,000, fee 0.25%:
+      entry premium 10.0%, you receive ≈ $907 of spot value after fees, selling it back
+      returns ≈ $829. Round trip ≈ <b>17.1%</b> — the token must rise ≈ 20.6% before you
+      make a cent. The desk recomputes this live for the pool and size you pick.</p>
+    </div>
+    <div>
+      <h2>Honest limits</h2>
+      <ul class="limits">
+        <li>Estimates from live reserve data — <b>not quotes</b>. Reserves move every block.</li>
+        <li>Concentrated-liquidity pools can fill better inside their range and far worse outside it; the model is deliberately conservative.</li>
+        <li>No MEV, priority fees, token taxes or honeypot checks. A clean fill can still be a bad token.</li>
+        <li>Read-only. No wallet connection, no signatures, no trades are placed.</li>
+      </ul>
+      <h2 class="method-h2">Data</h2>
+      <p>Pools, reserves, volume, trades and OHLCV come from the CoinGecko onchain API
+      (<span class="mono">trending_pools</span>, <span class="mono">new_pools</span>,
+      <span class="mono">tokens/{address}/pools</span>, <span class="mono">pools/{address}/ohlcv</span>,
+      <span class="mono">search/pools</span>) through a same-origin proxy that keeps the API key
+      server-side. Without a key it falls back to GeckoTerminal's public API — CoinGecko's
+      onchain dataset — and the header declares which source served you.</p>
+    </div>
+  </div>
+</section>
+
+<footer class="footer">
+  <span>TRUEFILL / DESK — built for Superteam × CoinGecko “Long Tail”, Trading &amp; Financial Markets.</span>
+  <span>Data by CoinGecko API · Solana mainnet · estimates, not financial advice</span>
+</footer>
+
+<div id="toast" class="toast" role="alert" hidden></div>
+<script type="module" src="assets/js/app.js"></script>
+</body>
+</html>

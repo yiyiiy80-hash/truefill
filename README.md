@@ -38,6 +38,22 @@ formula on the page.
   size, cheapest fill flagged, one click to re-run the desk on another pool.
 - **Hourly OHLCV candles** and an execution score (0–100) with plain-language
   reasons: cost, reserve depth, volume churn, pool age, sell pressure.
+- **Plain-language takeaway** — the 10-second read: what this size burns on
+  the round trip, the breakeven move and the verdict, in one sentence.
+- **Cost decomposition** — price impact vs pool fees, in dollars and share.
+- **Split-route planner** — allocate one order across every SOL/stable-quote
+  pool of the token in proportion to depth (the split that equalises
+  marginal premium), with the saving vs the best single pool. Dust legs are
+  dropped and the rest renormalised.
+- **Exit scenarios** — sell it all back after −50%…+100% token moves (with
+  the breakeven row highlighted), modelled against arbitrage-repriced depth
+  (quote side scales with √ of the price move), so the headline breakeven
+  and the table always agree.
+- **Depth ladder** — the buy that moves this pool's price +2/5/10/25%.
+- **Slippage tolerance in dollars** — minimum value accepted at
+  0.5/1/3/5% swap-UI tolerance vs the modelled expected value.
+- **Board tools** — sort by cheapest $1k fill, manual refresh, shareable
+  deep link (`?pool=…&size=…&fee=…`) to the exact desk.
 - **Copyable execution report** for sharing the numbers.
 - Live demo pool loads automatically; search accepts names, token mints and
   pool addresses. Loading/error/empty states, timeouts and 429 backoff included.
@@ -75,11 +91,16 @@ Constant-product approximation, quote reserve `q = reserve / 2`:
 - entry premium = `size / q`
 - exit discount = `value / (q + value)`
 - round trip = buy, then sell everything back, fee charged per leg
+- breakeven / exit scenarios: arbitrage reprices the pool as price moves,
+  quote side `q' = q·√(price ratio)`; breakeven solves for the move where
+  selling the whole position returns exactly the stake
+- split routing: allocate in proportion to quote depth across pools
 
 Worked example in the UI: $20,000 reserve, $1,000 trade, 0.25% fee → +10.0%
-entry, ≈$907 received, ≈$829 back, **17.1% round trip**, +20.6% breakeven.
+entry, ≈$907 received, ≈$829 back, **17.1% round trip**, +21.6% breakeven.
 The engine (`assets/js/engine.js`) is pure functions with unit tests
-(`node tests/engine.test.mjs` → ALL PASS, 24 assertions).
+(`node tests/engine.test.mjs` → ALL PASS, 48 assertions, incl.
+decomposition, scenarios, depth ladder, split routing and slippage guide).
 
 Honest limits, also stated in the UI: estimates from live reserves, not
 quotes; concentrated-liquidity pools can fill better in-range and far worse

@@ -41,6 +41,10 @@
         placeholder="Search token, or paste token / pool address">
       <button type="submit">Check</button>
     </form>
+    <div class="board-controls">
+      <button id="sortCheap" class="tab" type="button" aria-pressed="false">Cheapest $1k fill first</button>
+      <button id="refreshBoard" class="tab" type="button">↻ Refresh</button>
+    </div>
     <div id="boardStatus" class="board-status">Loading live pools…</div>
     <div class="board-cols mono"><span>POOL</span><span>RESERVE</span><span>VOL 24H</span><span>RT @ $1K</span></div>
     <ol id="poolList" class="pool-list"></ol>
@@ -65,6 +69,7 @@
           </div>
         </div>
       </div>
+      <p id="takeaway" class="takeaway">Loading a live pool — the desk will price a $1,000 round trip on it automatically.</p>
       <div class="kpi-row">
         <div class="kpi"><span class="kpi-label">SPOT PRICE</span><span class="kpi-value mono" id="kpiPrice">—</span><span class="kpi-delta mono" id="kpiDelta"></span></div>
         <div class="kpi"><span class="kpi-label">RESERVE</span><span class="kpi-value mono" id="kpiReserve">—</span><span class="kpi-note">both sides, USD</span></div>
@@ -98,7 +103,7 @@
     <div class="panel">
       <div class="panel-head">
         <h2>Same token, every pool</h2>
-        <span class="panel-note">ranked by round-trip cost at your size</span>
+        <span class="panel-note">SOL / stable-quote pools only · ranked by round-trip cost at your size</span>
       </div>
       <div class="table-wrap">
         <table class="data-table mono" id="compareTable">
@@ -106,6 +111,28 @@
           <tbody><tr><td colspan="8" class="empty-cell">Loading pools for this token…</td></tr></tbody>
         </table>
       </div>
+    </div>
+    <div class="panel">
+      <div class="panel-head">
+        <h2>Split-route planner</h2>
+        <span class="panel-note">one order, every pool of this token</span>
+      </div>
+      <div id="splitBody"><p class="skeleton">Loading sibling pools to plan a split route…</p></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <h2>Exit scenarios</h2>
+        <span class="panel-note">sell it all back after the token moves</span>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table mono" id="scenarioTable">
+          <thead><tr><th>TOKEN MOVE</th><th>POSITION VALUE</th><th>YOU TAKE HOME</th><th>P&amp;L</th><th>EXIT DISCOUNT</th></tr></thead>
+          <tbody><tr><td colspan="5" class="empty-cell">Waiting for a pool…</td></tr></tbody>
+        </table>
+      </div>
+      <p class="panel-foot">Exit modelled against arbitrage-repriced depth (quote side scales with
+      √ of the price move). Other traders' flow, MEV and taxes are not included.</p>
     </div>
   </section>
 
@@ -150,11 +177,32 @@
       <div class="maxsize-row mono"><span>≤ 5% round trip</span><b id="max5">—</b></div>
     </div>
 
+    <div class="decomp">
+      <div class="maxsize-head">WHERE THE ROUND-TRIP MONEY GOES</div>
+      <div class="decomp-bar" aria-hidden="true"><span id="decompImpact"></span><span id="decompFee"></span></div>
+      <div class="decomp-legend mono">
+        <span><i class="swatch sw-impact"></i>price impact <b id="decompImpactVal">—</b></span>
+        <span><i class="swatch sw-fee"></i>pool fees <b id="decompFeeVal">—</b></span>
+      </div>
+    </div>
+
+    <div class="maxsize">
+      <div class="maxsize-head">DEPTH LADDER · BUY THAT MOVES PRICE</div>
+      <div id="depthLadder"></div>
+    </div>
+
+    <div class="maxsize">
+      <div class="maxsize-head">SLIPPAGE TOLERANCE, IN DOLLARS</div>
+      <div id="slipGuide"></div>
+      <p class="panel-foot">Minimum value accepted at each swap-UI tolerance, vs the modelled expected value received.</p>
+    </div>
+
     <div class="reasons">
       <div class="reasons-head">WHY THIS VERDICT</div>
       <ul id="reasonList"></ul>
     </div>
     <button id="copyReport" class="copy-btn" type="button">Copy execution report</button>
+    <button id="shareLink" class="share-btn" type="button">Copy link to this exact desk</button>
     <div id="copyStatus" class="copy-status" role="status"></div>
   </aside>
 </main>
@@ -171,9 +219,16 @@
         <li>exit discount&nbsp;&nbsp;&nbsp;= value / (q + value)</li>
         <li>round trip&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;= buy, then sell it all back, fee per leg</li>
       </ul>
+      <p><b>Breakeven &amp; exit scenarios.</b> If the token moves, arbitrage reprices the pool:
+      the quote side scales with <span class="mono">√(price ratio)</span> under
+      <span class="mono">x·y = k</span>. The headline breakeven solves for the move where selling
+      the whole position into that repriced depth returns exactly your stake, so it always agrees
+      with the exit-scenario table. <b>Split routing</b> allocates one order across every pool of
+      the token in proportion to depth — the split that equalises marginal premium in each pool —
+      and compares it with the best single pool at the same size and fee.</p>
       <p><b>Worked example.</b> Reserve $20,000 (q = $10,000), trade $1,000, fee 0.25%:
       entry premium 10.0%, you receive ≈ $907 of spot value after fees, selling it back
-      returns ≈ $829. Round trip ≈ <b>17.1%</b> — the token must rise ≈ 20.6% before you
+      returns ≈ $829. Round trip ≈ <b>17.1%</b> — the token must rise ≈ 21.6% before you
       make a cent. The desk recomputes this live for the pool and size you pick.</p>
     </div>
     <div>

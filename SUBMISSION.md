@@ -20,7 +20,17 @@ curve marks your size; max-size-by-budget tells you the largest trade that
 keeps the round trip under 1/3/5%; every sibling pool of the same token is
 ranked by round-trip cost with the cheapest fill flagged; hourly OHLCV
 candles and a 0–100 execution score with plain-language reasons (cost, depth,
-volume churn, pool age, sell pressure) complete the desk. A live demo pool
+volume churn, pool age, sell pressure) complete the desk. Execution depth
+beyond the headline numbers: a one-sentence takeaway for the 10-second read;
+cost decomposition (price impact vs pool fees, in dollars); a split-route
+planner that allocates one order across every SOL/stable-quote pool of the
+token in proportion to depth and prices the saving vs the best single pool;
+an exit-scenario table (−50%…+100%, breakeven row highlighted) modelled
+against arbitrage-repriced depth (quote side scales with √ of the price
+move, so headline breakeven and table always agree); a depth ladder (buy
+that moves price +2/5/10/25%); slippage tolerance translated into dollars;
+cheapest-fill board sorting, refresh and shareable deep links to the exact
+desk. The engine is 48 unit-test assertions, all passing. A live demo pool
 loads automatically so a judge gets it in ten seconds with no wallet. Real
 example at build time: a trending pool with $26k reserve and $2.55M volume —
 a $1,000 trade pays +7.7% entry, −6.7% exit, 13.8% round trip, +16%

@@ -1,11 +1,18 @@
-import { roundTrip, maxSizeForCost, impactCurve, verdict } from './engine.js';
+import { roundTrip, maxSizeForCost, impactCurve, verdict, costDecomposition,
+  exitScenarios, depthLadder, splitRoute, slippageGuide } from './engine.js';
 
 const $ = (id) => document.getElementById(id);
 const state = {
   pools: [], board: 'trending', selected: null, compare: [],
-  size: 1000, fee: 0.25, source: null,
+  size: 1000, fee: 0.25, source: null, sortCheap: false,
 };
 const SOL = 'So11111111111111111111111111111111111111112';
+// Only pools where the token is the base side and the quote is SOL or a
+// major stable are directly executable USD routes; a TOKEN/OTHER pool
+// would require holding OTHER first, so it is not a comparable fill.
+const MAJOR_QUOTES = new Set([SOL,
+  'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', // USDC
+  'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB']); // USDT
 
 // ---------- formatting ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
@@ -121,7 +128,12 @@ function renderTicker() {
 function rtClass(cost) { return cost < 3 ? 'rt-good' : cost < 10 ? 'rt-mid' : 'rt-bad'; }
 
 function renderBoard() {
-  $('poolList').innerHTML = state.pools.map((p) => {
+  const rows = state.sortCheap
+    ? [...state.pools].sort((a, b) =>
+        roundTrip(a.reserveUsd, 1000, state.fee).totalCostPct -
+        roundTrip(b.reserveUsd, 1000, state.fee).totalCostPct)
+    : state.pools;
+  $('poolList').innerHTML = rows.map((p) => {
     const rt = roundTrip(p.reserveUsd, 1000, state.fee).totalCostPct;
     const sel = state.selected?.address === p.address ? ' selected' : '';
     return `<li class="pool-row${sel}" data-addr="${esc(p.address)}" tabindex="0" role="button"
@@ -145,6 +157,13 @@ function renderBoard() {
 // ---------- selection & analysis ----------
 async function selectPool(pool, opts = {}) {
   state.selected = pool;
+  try {
+    const u = new URL(location.href);
+    u.searchParams.set('pool', pool.address);
+    u.searchParams.set('size', state.size);
+    u.searchParams.set('fee', state.fee);
+    history.replaceState(null, '', u);
+  } catch { /* file:// etc. */ }
   renderBoard(); renderAnalysis();
   loadCompare(pool); loadOhlcv(pool);
   if (opts.scroll !== false && window.innerWidth < 820) {
@@ -159,7 +178,10 @@ async function loadCompare(pool) {
   try {
     const json = await api(`onchain/networks/solana/tokens/${pool.baseMint}/pools?page=1`);
     state.compare = (json.data || []).map(normalizePool)
-      .filter((p) => p.reserveUsd > 0 && !p.name.includes('[invalid]'))
+      .filter((p) => p.reserveUsd > 0 && !p.name.includes('[invalid]')
+        && p.baseMint === pool.baseMint
+        && (MAJOR_QUOTES.has(p.quoteMint) || p.address === pool.address)
+        && (p.reserveUsd >= 500 || p.address === pool.address))
       .sort((a, b) => roundTrip(a.reserveUsd, state.size, state.fee).totalCostPct
         - roundTrip(b.reserveUsd, state.size, state.fee).totalCostPct)
       .slice(0, 8);
@@ -179,10 +201,11 @@ function renderCompare() {
     return `<tr class="${i === 0 ? 'best' : ''}">
       <td>${esc(p.name)} ${i === 0 ? '<span class="best-tag">CHEAPEST FILL</span>' : ''}${here ? ' <span class="best-tag">● SELECTED</span>' : ''}</td>
       <td>${esc(p.dex)}</td><td>${usd(p.reserveUsd)}</td><td>${usd(p.volume24hUsd)}</td>
-      <td>${pct(rt.buy.premiumPct, 1)}</td><td>${pct(rt.sell.discountPct, 1)}</td>
+      <td>${rt.buy.premiumPct > 999 ? '&gt;999%' : pct(rt.buy.premiumPct, 1)}</td><td>${pct(rt.sell.discountPct, 1)}</td>
       <td class="${rtClass(rt.totalCostPct)}">${pct(rt.totalCostPct, 1)}</td>
       <td><button type="button" class="tab" data-compare="${esc(p.address)}">Run</button></td></tr>`;
   }).join('');
+  renderSplit();
   tbody.querySelectorAll('[data-compare]').forEach((b) =>
     b.addEventListener('click', () => {
       const p = state.compare.find((x) => x.address === b.dataset.compare);
@@ -257,6 +280,49 @@ function impactSvg(pool) {
     ${ticks}</svg>`;
 }
 
+function renderSplit() {
+  const box = $('splitBody');
+  if (!box) return;
+  const pools = state.compare.slice(0, 5);
+  const plan = splitRoute(pools, state.size, state.fee);
+  if (!plan) {
+    box.innerHTML = '<p class="skeleton">Needs at least two pools of this token with live reserves — ' +
+      'when they exist, the desk plans the cheapest split here.</p>';
+    return;
+  }
+  const legs = plan.legs.map((l) =>
+    `<div class="split-leg mono"><span class="split-name">${esc(l.pool.name)} <span class="pool-sub">${esc(l.pool.dex)}</span></span>` +
+    `<span class="split-bar"><i style="width:${Math.max(2, l.share * 100).toFixed(1)}%"></i></span>` +
+    `<b>${usd(l.legSizeUsd)}</b><span class="split-share">${pct(l.share * 100, 0)}</span></div>`).join('');
+  const saving = plan.savingUsd > 0.5
+    ? `Splitting saves <b class="up">${usd(plan.savingUsd, 2)}</b> (${plan.savingPctPoints.toFixed(2)} pts) ` +
+      `vs the best single pool (${esc(plan.bestSingle.pool.name)}, ${pct(plan.bestSingle.roundTrip.totalCostPct)} round trip).`
+    : 'At this size the best single pool is already near-optimal; splitting gains under $0.50.';
+  box.innerHTML =
+    `<p class="split-summary">Route <b>${usd(state.size)}</b> across <b>${plan.legs.length} pools</b> ` +
+    `in proportion to depth → round trip <b>${pct(plan.totalCostPct)}</b> (${usd(plan.totalCostUsd, 2)}), ` +
+    `breakeven <b>+${pct(plan.breakevenMovePct, 1)}</b>. ${saving}</p>` + legs +
+    '<p class="panel-foot">Assumes the same fee tier in every pool and independent reserves; ' +
+    'each leg is sold back into its own pool. Aggregators may route differently.</p>';
+}
+
+function renderScenarios(p, rt) {
+  const tbody = document.querySelector('#scenarioTable tbody');
+  if (!tbody) return;
+  const moves = [-50, -25, 0, rt.breakevenMovePct, 25, 50, 100]
+    .filter((m, i, a) => Number.isFinite(m) && a.findIndex((x) => Math.abs(x - m) < 0.05) === i)
+    .sort((a, b) => a - b);
+  tbody.innerHTML = exitScenarios(p.reserveUsd, state.size, state.fee, moves).map((s) => {
+    const isBe = Math.abs(s.movePct - rt.breakevenMovePct) < 0.05;
+    const cls = s.pnlUsd >= 0 ? 'up' : 'down';
+    return `<tr class="${isBe ? 'best' : ''}"><td>${s.movePct >= 0 ? '+' : ''}${pct(s.movePct, 1)}` +
+      `${isBe ? ' <span class="best-tag">BREAKEVEN</span>' : ''}</td>` +
+      `<td>${usd(s.spotValue, 2)}</td><td>${usd(s.proceeds, 2)}</td>` +
+      `<td class="${cls}">${s.pnlUsd >= 0 ? '+' : '−'}${usd(Math.abs(s.pnlUsd), 2)} (${pct(s.pnlPct, 1)})</td>` +
+      `<td>${pct(s.exitDiscountPct, 1)}</td></tr>`;
+  }).join('');
+}
+
 // ---------- render analysis ----------
 function renderAnalysis() {
   const p = state.selected;
@@ -284,15 +350,40 @@ function renderAnalysis() {
   $('kpiTrades').textContent = (p.buys24h + p.sells24h).toLocaleString('en-US');
   $('kpiFlow').textContent = `${p.buys24h.toLocaleString()} buys · ${p.sells24h.toLocaleString()} sells`;
   $('impactChart').innerHTML = impactSvg(p);
+  const sev = rt.totalCostPct >= 10 ? 'sev-bad' : rt.totalCostPct >= 3 ? 'sev-mid' : 'sev-good';
+  const take = $('takeaway');
+  take.className = 'takeaway ' + sev;
+  take.innerHTML = `A <b>${usd(state.size)}</b> trade in <b>${esc(p.name)}</b> burns ` +
+    `<b>${usd(rt.totalCostUsd, 2)} (${pct(rt.totalCostPct, 1)})</b> on the round trip before the price moves at all — ` +
+    `the token must rise <b>+${pct(rt.breakevenMovePct, 1)}</b> just for you to break even. ` +
+    `Verdict: <b>${esc(v.grade)}</b> (${v.score}/100).`;
 
   const line = (label, value, cls = '') =>
     `<div class="tline ${cls}"><span>${label}</span><b>${value}</b></div>`;
+  const tokens = p.priceUsd > 0 ? rt.buy.effectiveValue / p.priceUsd : NaN;
+  const quoteShare = p.reserveUsd ? (state.size / (p.reserveUsd / 2)) * 100 : NaN;
   $('ticketLines').innerHTML =
     line('Entry premium vs spot', '+' + pct(rt.buy.premiumPct)) +
+    line('Avg fill price (pre-fee)', price(p.priceUsd * (1 + rt.buy.premiumPct / 100))) +
     line('Spot value received', usd(rt.buy.effectiveValue, 2)) +
+    line('Est. tokens received', Number.isFinite(tokens)
+      ? tokens.toLocaleString('en-US', { maximumFractionDigits: tokens >= 1000 ? 0 : 4 }) : '—') +
+    line('Your size vs quote side', pct(quoteShare, 2)) +
     line('Exit discount (sell all)', '−' + pct(rt.sell.discountPct)) +
     line('You get back, same price', usd(rt.proceedsBack, 2)) +
     line('ROUND-TRIP COST', `${usd(rt.totalCostUsd, 2)} · ${pct(rt.totalCostPct)}`, 'total');
+
+  const dec = costDecomposition(p.reserveUsd, state.size, state.fee);
+  $('decompImpact').style.width = dec.impactSharePct.toFixed(1) + '%';
+  $('decompFee').style.width = dec.feeSharePct.toFixed(1) + '%';
+  $('decompImpactVal').textContent = `${usd(dec.impactUsd, 2)} · ${pct(dec.impactSharePct, 0)}`;
+  $('decompFeeVal').textContent = `${usd(dec.feeUsd, 2)} · ${pct(dec.feeSharePct, 0)}`;
+  $('depthLadder').innerHTML = depthLadder(p.reserveUsd).map((d) =>
+    `<div class="maxsize-row mono"><span>move price +${d.movePct}%</span><b>${usd(d.sizeUsd)}</b></div>`).join('');
+  $('slipGuide').innerHTML = slippageGuide(p.reserveUsd, state.size, state.fee).map((g) =>
+    `<div class="maxsize-row mono"><span>${pct(g.tolerancePct, 1)} tolerance</span>` +
+    `<b>min ${usd(g.minValueUsd, 2)}</b></div>`).join('');
+  renderScenarios(p, rt);
   $('breakevenValue').textContent = '+' + pct(rt.breakevenMovePct, 1);
   $('max1').textContent = usd(maxSizeForCost(p.reserveUsd, 1, state.fee));
   $('max3').textContent = usd(maxSizeForCost(p.reserveUsd, 3, state.fee));
@@ -363,6 +454,20 @@ document.querySelectorAll('[data-size]').forEach((b) =>
 $('feeSelect').addEventListener('change', (e) => {
   state.fee = Number(e.target.value); renderBoard(); renderAnalysis();
 });
+$('sortCheap').addEventListener('click', () => {
+  state.sortCheap = !state.sortCheap;
+  $('sortCheap').classList.toggle('active', state.sortCheap);
+  $('sortCheap').setAttribute('aria-pressed', String(state.sortCheap));
+  renderBoard();
+});
+$('refreshBoard').addEventListener('click', () => loadBoard(state.board));
+$('shareLink').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(location.href);
+    $('copyStatus').textContent = 'Desk link copied ✓';
+  } catch { $('copyStatus').textContent = 'Clipboard blocked — copy the address bar URL.'; }
+  setTimeout(() => { $('copyStatus').textContent = ''; }, 3000);
+});
 $('tabTrending').addEventListener('click', () => loadBoard('trending'));
 $('tabNew').addEventListener('click', () => loadBoard('new'));
 $('searchForm').addEventListener('submit', (e) => {
@@ -380,6 +485,7 @@ Trade ${usd(state.size)} · fee ${state.fee}%/leg
 Entry premium +${pct(rt.buy.premiumPct)} · Exit discount −${pct(rt.sell.discountPct)}
 Round-trip cost ${usd(rt.totalCostUsd, 2)} (${pct(rt.totalCostPct)}) · breakeven move +${pct(rt.breakevenMovePct, 1)}
 Verdict ${v.grade} (${v.score}/100)
+Cost split: impact ${usd(costDecomposition(p.reserveUsd, state.size, state.fee).impactUsd, 2)} · fees ${usd(costDecomposition(p.reserveUsd, state.size, state.fee).feeUsd, 2)}
 Estimate from live CoinGecko onchain data — not a quote. Data by CoinGecko API.`;
   try {
     await navigator.clipboard.writeText(text);
@@ -393,5 +499,19 @@ Estimate from live CoinGecko onchain data — not a quote. Data by CoinGecko API
 setInterval(() => {
   $('clock').textContent = new Date().toUTCString().slice(17, 25);
 }, 1000);
-$('sizeRange').value = sliderFromSize(state.size);
-loadBoard('trending');
+(async function init() {
+  const q = new URLSearchParams(location.search);
+  const size = Number(q.get('size')), fee = Number(q.get('fee'));
+  if (size >= 10) state.size = Math.min(1000000, size);
+  if ([0.05, 0.25, 0.5, 1, 2].includes(fee)) { state.fee = fee; $('feeSelect').value = String(fee); }
+  $('sizeInput').value = state.size;
+  $('sizeRange').value = sliderFromSize(state.size);
+  const poolAddr = q.get('pool');
+  loadBoard('trending');
+  if (poolAddr && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(poolAddr)) {
+    try {
+      const one = await api(`onchain/networks/solana/pools/${poolAddr}`);
+      if (one.data) selectPool(normalizePool(one.data), { scroll: false });
+    } catch { /* demo pool from the board stays */ }
+  }
+})();
